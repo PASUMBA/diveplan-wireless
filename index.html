@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10272e">
+  <title>DivePlan · AUV mission editor</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css?v=hotspot-control">
+  <script defer src="mission.js?v=hotspot-control"></script>
+  <script defer src="scene.js"></script>
+  <script defer src="app.js?v=hotspot-control"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-inner">
+      <div class="wordmark" aria-label="DivePlan">
+        <svg class="brand-mark" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="8" fill="#9eeedc"/><path d="M6 13.5 15 8l12 6.3-9 5.2z" fill="#143c41"/><path d="m6.8 18.1 11 6.3 9.4-5.5M6.8 22.3l11 6.2 9.4-5.4" fill="none" stroke="#143c41" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>DivePlan</span>
+      </div>
+      <nav aria-label="Workspace view" class="tabs">
+        <button id="editor-tab" class="tab active" aria-current="page"><i data-icon="sliders"></i> Mission editor</button>
+        <button id="sketch-tab" class="tab"><i data-icon="code"></i> Mission data</button>
+      </nav>
+      <button id="open-export" class="button export"><i data-icon="upload"></i><span id="export-label">Mission transfer</span></button>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="mission-head" aria-label="Mission settings">
+      <div class="mission-ident">
+        <div class="title-line"><h1 id="mission-title">Tank maneuver</h1><button class="icon-button rename" id="rename" title="Rename mission" aria-label="Rename mission"><i data-icon="pencil"></i></button></div>
+        <div class="metadata"><span><i data-icon="frame"></i> 8-thruster AUV</span><span>Vectored 6DOF</span><span>Pixhawk 2.4.8</span></div>
+      </div>
+      <div class="mode-block">
+        <label class="micro" for="mode-select">Flight mode</label>
+        <div class="select-wrap mode-select"><i data-icon="level"></i><select id="mode-select" aria-describedby="mode-note"><option value="STABILIZE">Stabilize</option><option value="MANUAL">Manual</option><option value="ACRO">Acro</option></select><i data-icon="chevronDown"></i></div>
+        <span id="mode-note" class="sr-only"></span>
+      </div>
+    </section>
+    <div id="editor-view">
+      <div class="editor-grid">
+        <section class="panel steps-panel">
+          <header class="panel-head"><h2><i data-icon="list"></i>Movement sequence</h2><button id="presets" class="text-button">Presets<i data-icon="chevronDown"></i></button></header>
+          <div class="steps-body">
+            <div class="columns"><span>Command</span><span id="time-column">Duration</span></div>
+            <ol id="steps" class="step-list" aria-label="Movement sequence"></ol>
+            <button id="add-step" class="add-step"><i data-icon="plus"></i>Add movement</button>
+          </div>
+          <footer class="steps-footer"><span><i data-icon="clock"></i><span id="total-label">Total duration</span></span><strong id="total">10.0 s</strong></footer>
+        </section>
+        <section id="preview-panel" class="panel preview-panel">
+          <header class="panel-head"><h2><i data-icon="cube"></i>3D preview</h2><div class="preview-actions"><div class="select-wrap view-choice"><select id="view-choice" aria-label="Camera view"><option value="iso">Isometric</option><option value="top">Top</option><option value="side">Side</option><option value="orbit" disabled>Free orbit</option></select><i data-icon="chevronDown"></i></div><button class="icon-button" id="expand" aria-label="Expand preview" aria-expanded="false" title="Expand preview"><i data-icon="expand"></i></button></div></header>
+          <div class="viewport" id="viewport">
+            <canvas id="scene" tabindex="0" aria-label="3D preview of the eight-thruster vehicle and its planned path. Drag or use the arrow keys to orbit. Scroll or use the plus and minus keys to zoom. Home resets the view."></canvas>
+            <div class="scene-legend"><span class="path-key"><span class="legend-dash"></span>Planned path</span><span id="heading-readout" title="Clockwise from the starting bow direction" hidden></span></div>
+            <div class="orbit-note"><i data-icon="orbit"></i> Drag to orbit <span>·</span> Scroll to zoom</div>
+            <button id="reset-view" class="scene-reset" aria-label="Reset camera" title="Reset camera"><i data-icon="focus"></i></button>
+          </div>
+          <div class="transport">
+            <button id="play" class="button play-button"><i data-icon="play"></i><span>Play</span></button>
+            <button id="rewind" class="icon-button" title="Return to start" aria-label="Return to start"><i data-icon="rewind"></i></button>
+            <div class="scrub"><label for="scrubber" class="sr-only">Preview time</label><input type="range" id="scrubber" min="0" max="10" value="0" step="0.01"></div>
+            <span id="clock" class="time-read">0:00 / 0:10</span>
+            <div class="select-wrap speed-select"><select id="speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select><i data-icon="chevronDown"></i></div>
+          </div>
+        </section>
+      </div>
+      <section class="panel timeline-panel">
+        <header class="timeline-header"><h2><i data-icon="timeline"></i>Mission timeline</h2><span id="leg-counter">4 movements</span></header>
+        <div class="timeline-scroll"><div class="timeline-inner"><div id="timeline" class="timeline" aria-label="Mission timeline"></div><div id="ticks" class="ticks"></div></div></div>
+      </section>
+      <section class="panel run-settings" aria-label="ESP32 run behavior">
+        <header class="panel-head"><h2><i data-icon="clock"></i>ESP32 run behavior</h2></header>
+        <div class="run-settings-body">
+          <label class="start-mode-option" for="start-control"><span><strong>Start control</strong><small id="auto-start-note">Join the ESP32 hotspot and tap Start after the tube is sealed.</small></span><span class="select-wrap run-select"><select id="start-control"><option value="web">ESP32 hotspot button</option><option value="boot">Automatic at power-up</option></select><i data-icon="chevronDown"></i></span></label>
+          <label class="run-time-option" for="startup-delay">Pixhawk startup wait <span class="number-unit"><input id="startup-delay" type="number" min="0" max="120" step="1" value="10" required><span>seconds</span></span></label>
+          <label class="repeat-option" for="repeat-interval">Repeat pause <span class="number-unit"><input id="repeat-interval" type="number" min="1" max="3600" step="1" value="20" required><span>seconds</span></span></label>
+          <label class="hotspot-field" for="ap-ssid">Hotspot name<input id="ap-ssid" type="text" maxlength="31" autocomplete="off"></label>
+          <label class="hotspot-field" for="ap-password">Hotspot password<input id="ap-password" type="text" maxlength="63" autocomplete="off"></label>
+          <label class="repeat-enabled-option"><input id="repeat-enabled" type="checkbox" checked><span>Repeat after each successful run</span></label>
+          <p class="hotspot-credentials" id="hotspot-credentials"></p>
+          <p class="run-warning" id="run-warning">When enabled, the generated program can arm and run the thrusters after power-up. Turn this off for bench setups where you do not want automatic motion.</p>
+        </div>
+      </section>
+      <section id="controller-access" class="panel controller-access" hidden>
+        <header class="panel-head"><h2><i data-icon="info"></i>Wireless controller</h2></header>
+        <p>To transfer a mission from your phone, connect to the ESP32 hotspot and open <a href="http://192.168.4.1/">http://192.168.4.1/</a>. The ESP32 serves this same editor locally, so internet access is not needed.</p>
+        <p>Mission upload only changes the saved movement data. It does not reflash the controller firmware.</p>
+      </section>
+      <section id="controller-panel" class="panel controller-panel" hidden>
+        <header class="panel-head"><h2><i data-icon="upload"></i>ESP32 mission control</h2><span class="device-badge" id="controller-device">Connecting…</span></header>
+        <div class="controller-summary">
+          <div><span class="micro">Controller</span><strong id="controller-state">Connecting…</strong></div>
+          <div><span class="micro">Saved mission</span><strong id="controller-saved">Reading ESP32…</strong></div>
+          <div><span class="micro">Pixhawk</span><strong id="controller-pixhawk">Waiting</strong></div>
+        </div>
+        <div class="controller-actions">
+          <button id="send-mission" class="button primary"><i data-icon="upload"></i>Send mission to ESP32</button>
+          <button id="load-mission" class="button quiet"><i data-icon="download"></i>Load saved mission</button>
+          <button id="start-mission" class="button primary"><i data-icon="play"></i>Start</button>
+          <button id="stop-mission" class="button danger-button"><i data-icon="x"></i>Stop</button>
+        </div>
+        <p id="controller-message" class="connection-note" role="status">Mission changes are saved only when you tap “Send mission to ESP32.”</p>
+        <p class="run-warning">Start before the vehicle loses Wi-Fi range. The ESP32 continues the stored mission onboard after disconnection; Wi-Fi Stop is unavailable underwater.</p>
+      </section>
+      <div class="workspace-foot"><span><i data-icon="info"></i><span id="motion-note">Preview shows relative motion. Actual travel depends on buoyancy, thrust and water conditions.</span></span><span id="saved"><i data-icon="checkCircle"></i> Saved on this device</span></div>
+    </div>
+    <section id="sketch-view" class="panel sketch-panel" hidden>
+      <header class="panel-head"><h2><i data-icon="code"></i>Mission data JSON</h2><div class="preview-actions"><button id="copy-code" class="text-button"><i data-icon="copy"></i>Copy</button><button id="download-code" class="button small-button"><i data-icon="download"></i>Download .json</button></div></header>
+      <div id="sketch-meta" class="code-meta"></div><pre tabindex="0"><code id="sketch-code"></code></pre>
+    </section>
+  </main>
+  <dialog id="step-dialog" aria-labelledby="step-dialog-title">
+    <form id="step-form">
+      <div class="dialog-head"><h2 id="step-dialog-title">Add movement</h2><button type="button" data-close="step-dialog" class="icon-button" aria-label="Close"><i data-icon="x"></i></button></div>
+      <div class="dialog-body">
+        <fieldset><legend>Movement</legend><div id="move-choices" class="move-choices"></div></fieldset>
+        <div class="field-line"><label for="step-seconds" id="seconds-label">Duration</label><div class="number-unit"><input id="step-seconds" type="number" min="0.1" max="600" step="0.1" required><span>s</span></div></div>
+        <div id="power-field"><div class="field-line"><label for="step-power" id="input-label">Pilot input</label><div class="number-unit"><input id="step-power" type="number" min="1" max="100" step="1" required><span>%</span></div></div><input type="range" id="power-slider" aria-label="Pilot input percentage" min="1" max="100" step="1"></div>
+        <p id="turn-estimate" role="status" hidden></p>
+        <p id="step-issue" class="error-message" role="alert"></p>
+      </div>
+      <div class="dialog-foot"><button type="button" class="button quiet" data-close="step-dialog">Cancel</button><button type="submit" id="apply-step" class="button primary">Add movement</button></div>
+    </form>
+  </dialog>
+  <dialog id="presets-dialog"><div class="dialog-head"><h2>Sequence presets</h2><button class="icon-button" data-close="presets-dialog" aria-label="Close"><i data-icon="x"></i></button></div><div class="dialog-body preset-body"><p class="dialog-intro">Choose a starting point to replace the current sequence.</p><button class="preset" data-preset="tank"><i data-icon="route"></i><span><strong>Tank maneuver</strong><small>Forward, down, backward, up · 10 s</small></span><i data-icon="chevronRight"></i></button><button class="preset" data-preset="ascent"><i data-icon="up"></i><span><strong>Vertical ascent</strong><small>Up · 10 s</small></span><i data-icon="chevronRight"></i></button><button class="preset" data-preset="blank"><i data-icon="plus"></i><span><strong>Empty sequence</strong><small>Start with a blank plan</small></span><i data-icon="chevronRight"></i></button></div></dialog>
+  <dialog id="rename-dialog"><form id="rename-form"><div class="dialog-head"><h2>Rename mission</h2><button type="button" class="icon-button" data-close="rename-dialog" aria-label="Close"><i data-icon="x"></i></button></div><div class="dialog-body"><label class="field-label" for="mission-name">Mission name</label><input type="text" id="mission-name" maxlength="56" required></div><div class="dialog-foot"><button type="submit" class="button primary">Save name</button></div></form></dialog>
+  <dialog id="export-dialog">
+    <div class="dialog-head"><h2 id="export-title">Mission transfer</h2><button id="close-export" class="icon-button" data-close="export-dialog" aria-label="Close"><i data-icon="x"></i></button></div>
+    <div class="dialog-body export-body">
+      <div class="export-file"><div class="file-icon"><i data-icon="code"></i></div><div><strong>DivePlan_Controller Arduino sketch</strong><small id="export-meta"></small></div><a id="export-download" class="button quiet small-button" href="./DivePlan_Controller.zip" download><i data-icon="download"></i>Download firmware</a></div>
+      <p id="export-intro" class="dialog-intro">Flash this permanent controller firmware once over USB. For later sequence changes, connect to the ESP32 hotspot and send mission data from the local editor.</p>
+      <div id="hosted-upload" class="upload-box" hidden><h3>Controller firmware (one-time USB upload)</h3><p class="dialog-intro">Extract the sketch bundle and open <strong>DivePlan_Controller.ino</strong> in Arduino IDE. Install the MAVLink Arduino library and ArduinoJson 7.x. Select <strong>ESP32 Dev Module</strong>, then flash this controller once over USB. Thereafter, use the ESP32 hotspot page to store new missions wirelessly.</p></div>
+      <div id="local-upload" class="upload-box" hidden><h3>Controller firmware build</h3><p class="dialog-intro">Use the Arduino IDE to flash <strong>DivePlan_Controller.ino</strong> once. This local launcher no longer uploads a mission-specific sketch; use the controller page for movement updates.</p></div>
+      <pre id="build-log" class="build-log" tabindex="0" hidden></pre>
+    </div>
+  </dialog>
+  <div id="action-menu" class="action-menu" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
