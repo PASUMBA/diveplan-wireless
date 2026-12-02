@@ -23,7 +23,7 @@ constexpr uint32_t kStabilizeMode = 0;
 constexpr size_t kMaximumLegs = 100;
 constexpr size_t kMaximumMissionBytes = 16384;
 uint32_t missionMode = 0;
-bool missionHasFullTurn = false;
+bool missionNeedsHeading = false;
 bool missionAutoStart = false;
 bool missionRepeatEnabled = true;
 uint32_t missionRepeatIntervalMs = 20000;
@@ -47,6 +47,8 @@ constexpr float kYawTolerance = kPi / 36.0f;  // 5 degrees
 constexpr float kYawSlowdown = kPi / 2.0f;   // Last 90 degrees
 constexpr float kMaxYawSampleDelta = kPi / 2.0f;
 constexpr int16_t kYawTaperFloor = 120;      // 12% input, capped by the selected input
+constexpr int16_t kHeadingHoldMaxInput = 300;  // 30% yaw
+constexpr float kHeadingHoldGain = kHeadingHoldMaxInput / (kPi / 6.0f);  // full correction at 30 degrees
 constexpr char kPilotActionParameter[16] = "FS_PILOT_INPUT";
 constexpr char kPilotTimeoutParameter[] = "FS_PILOT_TIMEOUT";
 
@@ -58,6 +60,8 @@ struct Leg {
   int16_t heave;
   int16_t yaw;
   bool fullTurn;
+  float turnTarget = 0;
+  bool headingLock = false;
 };
 
 constexpr Leg kUpLeg{"up", 2000, 0, 0, 750, 0};
@@ -83,7 +87,7 @@ struct ParsedMission {
   Leg legs[kMaximumLegs]{};
   size_t count = 0;
   uint32_t mode = 0;
-  bool hasFullTurn = false;
+  bool needsHeading = false;
   bool autoStart = false;
   bool repeatEnabled = false;
   uint32_t repeatIntervalMs = 20000;
@@ -101,15 +105,21 @@ struct MoveDefinition {
   int8_t z;
   int8_t yaw;
   bool fullTurn;
+  float turnRadians;
+  bool headingLock;
 };
 
 const MoveDefinition kMoveDefinitions[] = {
-  {"forward", 1, 0, 0, 0, false}, {"backward", -1, 0, 0, 0, false},
-  {"right", 0, 1, 0, 0, false}, {"left", 0, -1, 0, 0, false},
-  {"up", 0, 0, 1, 0, false}, {"down", 0, 0, -1, 0, false},
-  {"yawRight", 0, 0, 0, 1, false}, {"yawLeft", 0, 0, 0, -1, false},
-  {"spinRight", 0, 0, 0, 1, true}, {"spinLeft", 0, 0, 0, -1, true},
-  {"hold", 0, 0, 0, 0, false},
+  {"forward", 1, 0, 0, 0, false, 0, false}, {"straight", 1, 0, 0, 0, false, 0, true},
+  {"backward", -1, 0, 0, 0, false, 0, false},
+  {"right", 0, 1, 0, 0, false, 0, false}, {"left", 0, -1, 0, 0, false, 0, false},
+  {"up", 0, 0, 1, 0, false, 0, false}, {"down", 0, 0, -1, 0, false, 0, false},
+  {"yawRight", 0, 0, 0, 1, false, 0, false}, {"yawLeft", 0, 0, 0, -1, false, 0, false},
+  {"halfTurnRight", 0, 0, 0, 1, true, kPi, false},
+  {"halfTurnLeft", 0, 0, 0, -1, true, kPi, false},
+  {"spinRight", 0, 0, 0, 1, true, kFullTurn, false},
+  {"spinLeft", 0, 0, 0, -1, true, kFullTurn, false},
+  {"hold", 0, 0, 0, 0, false, 0, false},
 };
 
 const MoveDefinition *findMove(const char *name) {
@@ -159,7 +169,7 @@ bool parseMissionJson(const String &json, ParsedMission &out, String &error) {
   }
 
   out.count = 0;
-  out.hasFullTurn = false;
+  out.needsHeading = false;
   for (JsonObject step : steps) {
     const char *moveName = step["move"] | "";
     const MoveDefinition *move = findMove(moveName);
@@ -191,7 +201,9 @@ bool parseMissionJson(const String &json, ParsedMission &out, String &error) {
     leg.heave = kNeutralHeave + move->z * vertical;
     leg.yaw = move->yaw * horizontal;
     leg.fullTurn = move->fullTurn;
-    out.hasFullTurn = out.hasFullTurn || move->fullTurn;
+    leg.turnTarget = move->yaw * move->turnRadians;
+    leg.headingLock = move->headingLock;
+    out.needsHeading = out.needsHeading || move->fullTurn || move->headingLock;
   }
 
   JsonObject options = doc["options"].as<JsonObject>();
@@ -226,7 +238,7 @@ void applyMission(const ParsedMission &mission) {
   memcpy(kLegs, mission.legs, mission.count * sizeof(Leg));
   kLegCount = mission.count;
   missionMode = mission.mode;
-  missionHasFullTurn = mission.hasFullTurn;
+  missionNeedsHeading = mission.needsHeading;
   missionAutoStart = mission.autoStart;
   missionRepeatEnabled = mission.repeatEnabled;
   missionRepeatIntervalMs = mission.repeatIntervalMs;
@@ -350,7 +362,8 @@ class AuvPilot {
     if (now - lastPilotSent_ >= kPilotInterval) {
       if (state_ == State::Running) {
         const Leg &leg = legs_[legIndex_];
-        sendPilot(leg.surge, leg.heave, leg.sway, leg.fullTurn ? turnPilotInput(leg) : leg.yaw);
+        sendPilot(leg.surge, leg.heave, leg.sway,
+                  leg.fullTurn ? turnPilotInput(leg) : leg.headingLock ? headingHoldInput() : leg.yaw);
       } else if (state_ == State::SettingMode || state_ == State::Arming) {
         sendPilot(0, kNeutralHeave);
       }
@@ -402,12 +415,14 @@ class AuvPilot {
   size_t legIndex_ = 0;
   uint32_t runStarted_ = 0;
   uint32_t legEndsAt_ = 0;
-  bool needsYaw_ = false;
+  bool needsHeading_ = false;
   uint8_t yawSamples_ = 0;
   uint32_t lastYawAt_ = 0;
   uint32_t lastYawBootTime_ = 0;
   float lastYaw_ = 0;
   float turnAngle_ = 0;
+  float headingTravel_ = 0;
+  float headingTarget_ = 0;
   char consoleLine_[24]{};
   size_t consoleLength_ = 0;
   bool consoleOverflow_ = false;
@@ -802,7 +817,7 @@ class AuvPilot {
   }
 
   void handleAttitude(const mavlink_message_t &message) {
-    if (!needsYaw_ || (state_ != State::CheckingAttitude && state_ != State::Arming &&
+    if (!needsHeading_ || (state_ != State::CheckingAttitude && state_ != State::Arming &&
         state_ != State::Running && state_ != State::NeutralAfterTurn)) {
       return;
     }
@@ -826,8 +841,9 @@ class AuvPilot {
           fabsf(delta) > kMaxYawSampleDelta || fabsf(delta) > kYawTolerance + kFullTurn * sampleGap * 0.001f) {
         rejectAttitude(now);
         if (state_ != State::CheckingAttitude) return;
-      } else if (state_ == State::Running && legs_[legIndex_].fullTurn) {
-        turnAngle_ += delta;
+      } else {
+        if (state_ == State::Running || state_ == State::NeutralAfterTurn) headingTravel_ += delta;
+        if (state_ == State::Running && legs_[legIndex_].fullTurn) turnAngle_ += delta;
       }
     }
     lastYaw_ = yaw;
@@ -942,7 +958,7 @@ class AuvPilot {
       currentSequenceAuto_ = false;
       repeatAfterDisarm_ = false;
       requestedMode_ = shortUp || longUp ? kStabilizeMode : missionMode;
-      needsYaw_ = missionHasFullTurn && !shortUp && !longUp;
+      needsHeading_ = missionNeedsHeading && !shortUp && !longUp;
       legs_ = kLegs;
       legCount_ = kLegCount;
       if (shortUp || longUp) {
@@ -1022,12 +1038,23 @@ class AuvPilot {
       startDisarming(now);
       return;
     }
-    Serial.printf("Running: %s\n", leg.name);
+    if (leg.headingLock) {
+      Serial.printf("Running: %s (holding %.1f deg from start)\n", leg.name,
+                    headingTarget_ * (180.0f / kPi));
+    } else {
+      Serial.printf("Running: %s\n", leg.name);
+    }
     lastPilotSent_ = now - kPilotInterval;
   }
 
   void advanceLeg(uint32_t now) {
-    const bool completedTurn = legs_[legIndex_].fullTurn;
+    const Leg &completed = legs_[legIndex_];
+    if (completed.fullTurn) {
+      headingTarget_ += completed.turnTarget;
+    } else if (completed.yaw != 0) {
+      headingTarget_ = headingTravel_;
+    }
+    const bool completedTurn = completed.fullTurn;
     if (++legIndex_ == legCount_) {
       Serial.println("Sequence finished. Disarming.");
       startDisarming(now, true);
@@ -1042,8 +1069,7 @@ class AuvPilot {
   }
 
   float turnError(const Leg &leg) const {
-    const float target = leg.yaw > 0 ? kFullTurn : -kFullTurn;
-    return target - turnAngle_;
+    return leg.turnTarget - turnAngle_;
   }
 
   int16_t turnPilotInput(const Leg &leg) const {
@@ -1054,6 +1080,16 @@ class AuvPilot {
     const int16_t tapered = fraction >= 1.0f ? maxInput : roundf(maxInput * fraction);
     const int16_t input = tapered < minInput ? minInput : tapered;
     return error > 0 ? input : -input;
+  }
+
+  int16_t headingHoldInput() const {
+    float error = headingTarget_ - headingTravel_;
+    while (error > kPi) error -= kFullTurn;
+    while (error < -kPi) error += kFullTurn;
+    const float input = roundf(error * kHeadingHoldGain);
+    if (input > kHeadingHoldMaxInput) return kHeadingHoldMaxInput;
+    if (input < -kHeadingHoldMaxInput) return -kHeadingHoldMaxInput;
+    return static_cast<int16_t>(input);
   }
 
   void updateSequence(uint32_t now) {
@@ -1107,7 +1143,7 @@ class AuvPilot {
       return;
     }
     const bool executing = state_ == State::Running || state_ == State::NeutralAfterTurn;
-    if (needsYaw_ && (state_ == State::Arming || executing) && !attitudeFresh(now)) {
+    if (needsHeading_ && (state_ == State::Arming || executing) && !attitudeFresh(now)) {
       Serial.println("Pixhawk yaw telemetry lost. Disarming.");
       startDisarming(now);
       return;
@@ -1174,7 +1210,7 @@ class AuvPilot {
           Serial.printf("Could not confirm disarmed %s. Disarming.\n", modeName(requestedMode_));
           startDisarming(now);
         } else if (heartbeatCount_ != commandHeartbeatCount_ && vehicleMode_ == requestedMode_) {
-          if (needsYaw_) {
+          if (needsHeading_) {
             yawSamples_ = 0;
             enter(State::CheckingAttitude, now);
             requestAttitude(now);
@@ -1217,6 +1253,8 @@ class AuvPilot {
           runStarted_ = now;
           legIndex_ = 0;
           legEndsAt_ = 0;
+          headingTravel_ = 0;
+          headingTarget_ = 0;
           startLeg(now);
         }
         break;
@@ -1258,7 +1296,7 @@ class AuvPilot {
     repeatAfterDisarm_ = false;
     runAfterPreparation_ = true;
     requestedMode_ = missionMode;
-    needsYaw_ = missionHasFullTurn;
+    needsHeading_ = missionNeedsHeading;
     legs_ = kLegs;
     legCount_ = kLegCount;
     havePilotAction_ = false;
