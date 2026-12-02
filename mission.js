@@ -8,6 +8,7 @@
   const previewYawRate = nominalYawRateDegPerSecond * Math.PI / 180;
   const moves = Object.freeze({
     forward:  Object.freeze({label: "Forward",  seconds: 3, power: 30, x:  1, y:  0, z:  0}),
+    straight: Object.freeze({label: "Straight forward", seconds: 5, power: 30, x: 1, y: 0, z: 0, headingLock: true}),
     backward: Object.freeze({label: "Backward", seconds: 3, power: 30, x: -1, y:  0, z:  0}),
     right:    Object.freeze({label: "Right",    seconds: 3, power: 30, x:  0, y:  1, z:  0}),
     left:     Object.freeze({label: "Left",     seconds: 3, power: 30, x:  0, y: -1, z:  0}),
@@ -15,8 +16,10 @@
     down:     Object.freeze({label: "Down",     seconds: 2, power: 50, x:  0, y:  0, z: -1}),
     yawRight: Object.freeze({label: "Rotate right", seconds: 2, power: 30, x: 0, y: 0, z: 0, yaw: 1}),
     yawLeft:  Object.freeze({label: "Rotate left",  seconds: 2, power: 30, x: 0, y: 0, z: 0, yaw: -1}),
-    spinRight: Object.freeze({label: "Full turn right", seconds: 30, power: 30, x: 0, y: 0, z: 0, yaw: 1, fullTurn: true}),
-    spinLeft:  Object.freeze({label: "Full turn left",  seconds: 30, power: 30, x: 0, y: 0, z: 0, yaw: -1, fullTurn: true}),
+    halfTurnRight: Object.freeze({label: "Half turn right", seconds: 20, power: 30, x: 0, y: 0, z: 0, yaw: 1, fullTurn: true, turnDegrees: 180}),
+    halfTurnLeft: Object.freeze({label: "Half turn left", seconds: 20, power: 30, x: 0, y: 0, z: 0, yaw: -1, fullTurn: true, turnDegrees: 180}),
+    spinRight: Object.freeze({label: "Full turn right", seconds: 30, power: 30, x: 0, y: 0, z: 0, yaw: 1, fullTurn: true, turnDegrees: 360}),
+    spinLeft:  Object.freeze({label: "Full turn left",  seconds: 30, power: 30, x: 0, y: 0, z: 0, yaw: -1, fullTurn: true, turnDegrees: 360}),
     hold:     Object.freeze({label: "Hold",     seconds: 2, power:  0, x:  0, y:  0, z:  0})
   });
 
@@ -66,13 +69,13 @@
     for (const step of steps) {
       const direction = moves[step.move];
       if (direction.fullTurn) {
-        const estimatedTurnSeconds = 360 / (nominalYawRateDegPerSecond * step.power / 100);
+        const estimatedTurnSeconds = direction.turnDegrees / (nominalYawRateDegPerSecond * step.power / 100);
         elapsedMs += Math.round(estimatedTurnSeconds * 10) * 100;
       } else {
         elapsedMs += Math.round(step.seconds * 1000);
       }
       const distance = step.seconds * step.power / 100;
-      const yawDistance = direction.fullTurn ? 2 * Math.PI : distance * previewYawRate;
+      const yawDistance = direction.fullTurn ? direction.turnDegrees * Math.PI / 180 : distance * previewYawRate;
       const previous = points[points.length - 1];
       const cos = Math.cos(previous.heading);
       const sin = Math.sin(previous.heading);
@@ -117,6 +120,10 @@
   }
 
   function generate(steps, mode = "STABILIZE", options = {}) {
+    if (Array.isArray(steps) && steps.some(step =>
+      step && ["straight", "halfTurnLeft", "halfTurnRight"].includes(step.move))) {
+      throw new Error("Heading-lock and half-turn moves need the DivePlan wireless controller firmware.");
+    }
     const problem = validate(steps, mode) || validateOptions(options);
     if (problem) throw new Error(problem);
     const startControl = options.startControl === undefined
@@ -139,7 +146,8 @@
       return `  {"${move}", ${durationMs}, ${surge}, ${sway}, ${heave}, ${yaw}${direction.fullTurn ? ", true" : ""}},`;
     });
     return firmwareTemplate.replace("@@DIVEPLAN_MISSION_MODE@@", String(modes[mode]))
-      .replace("@@DIVEPLAN_MISSION_HAS_FULL_TURN@@", String(steps.some(step => moves[step.move].fullTurn)))
+      .replace("@@DIVEPLAN_MISSION_NEEDS_HEADING@@", String(steps.some(step =>
+        moves[step.move].fullTurn || moves[step.move].headingLock)))
       .replace("@@DIVEPLAN_AUTO_START@@", String(autoStart))
       .replace("@@DIVEPLAN_REPEAT_INTERVAL_MS@@", String(repeatIntervalSeconds * 1000))
       .replace("@@DIVEPLAN_REPEAT_ENABLED@@", String(repeatEnabled))
@@ -171,7 +179,7 @@ constexpr uint8_t kPilotSystem = 255;
 constexpr uint8_t kPilotComponent = MAV_COMP_ID_ONBOARD_COMPUTER;
 constexpr uint32_t kStabilizeMode = 0;
 constexpr uint32_t kMissionMode = @@DIVEPLAN_MISSION_MODE@@;
-constexpr bool kMissionHasFullTurn = @@DIVEPLAN_MISSION_HAS_FULL_TURN@@;
+constexpr bool kMissionNeedsHeading = @@DIVEPLAN_MISSION_NEEDS_HEADING@@;
 constexpr bool kAutoStart = @@DIVEPLAN_AUTO_START@@;
 constexpr bool kRepeatEnabled = @@DIVEPLAN_REPEAT_ENABLED@@;
 constexpr uint32_t kRepeatIntervalMs = @@DIVEPLAN_REPEAT_INTERVAL_MS@@;
@@ -321,7 +329,7 @@ class AuvPilot {
   size_t legIndex_ = 0;
   uint32_t runStarted_ = 0;
   uint32_t legEndsAt_ = 0;
-  bool needsYaw_ = false;
+  bool needsHeading_ = false;
   uint8_t yawSamples_ = 0;
   uint32_t lastYawAt_ = 0;
   uint32_t lastYawBootTime_ = 0;
@@ -590,7 +598,7 @@ class AuvPilot {
   }
 
   void handleAttitude(const mavlink_message_t &message) {
-    if (!needsYaw_ || (state_ != State::CheckingAttitude && state_ != State::Arming &&
+    if (!needsHeading_ || (state_ != State::CheckingAttitude && state_ != State::Arming &&
         state_ != State::Running && state_ != State::NeutralAfterTurn)) {
       return;
     }
@@ -730,7 +738,7 @@ class AuvPilot {
       currentSequenceAuto_ = false;
       repeatAfterDisarm_ = false;
       requestedMode_ = shortUp || longUp ? kStabilizeMode : kMissionMode;
-      needsYaw_ = kMissionHasFullTurn && !shortUp && !longUp;
+      needsHeading_ = kMissionNeedsHeading && !shortUp && !longUp;
       legs_ = kLegs;
       legCount_ = kLegCount;
       if (shortUp || longUp) {
@@ -895,7 +903,7 @@ class AuvPilot {
       return;
     }
     const bool executing = state_ == State::Running || state_ == State::NeutralAfterTurn;
-    if (needsYaw_ && (state_ == State::Arming || executing) && !attitudeFresh(now)) {
+    if (needsHeading_ && (state_ == State::Arming || executing) && !attitudeFresh(now)) {
       Serial.println("Pixhawk yaw telemetry lost. Disarming.");
       startDisarming(now);
       return;
@@ -962,7 +970,7 @@ class AuvPilot {
           Serial.printf("Could not confirm disarmed %s. Disarming.\n", modeName(requestedMode_));
           startDisarming(now);
         } else if (heartbeatCount_ != commandHeartbeatCount_ && vehicleMode_ == requestedMode_) {
-          if (needsYaw_) {
+          if (needsHeading_) {
             yawSamples_ = 0;
             enter(State::CheckingAttitude, now);
             requestAttitude(now);
@@ -1046,7 +1054,7 @@ class AuvPilot {
     repeatAfterDisarm_ = false;
     runAfterPreparation_ = true;
     requestedMode_ = kMissionMode;
-    needsYaw_ = kMissionHasFullTurn;
+    needsHeading_ = kMissionNeedsHeading;
     legs_ = kLegs;
     legCount_ = kLegCount;
     havePilotAction_ = false;
