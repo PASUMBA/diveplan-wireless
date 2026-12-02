@@ -37,6 +37,9 @@
     route:'<circle cx="5" cy="17" r="2"/><circle cx="19" cy="6" r="2"/><path d="M5 15v-4h14V8"/>',
     refresh:'<path d="M19 8a8 8 0 1 0 0 8m.5-12v5h-5"/>'
   };
+  icons.straight = icons.forward;
+  icons.halfTurnRight = icons.yawRight;
+  icons.halfTurnLeft = icons.yawLeft;
   icons.spinRight = icons.yawRight;
   icons.spinLeft = icons.yawLeft;
   function icon(name) {
@@ -324,17 +327,24 @@
   $("editor-tab").onclick = () => showTab(false);
   $("sketch-tab").onclick = () => showTab(true);
 
-  const choices = ["forward","backward","left","right","up","down","yawLeft","yawRight","spinLeft","spinRight","hold"];
+  const choices = ["forward","straight","backward","left","right","up","down","yawLeft","yawRight","halfTurnLeft","halfTurnRight","spinLeft","spinRight","hold"];
   function updateTurnEstimate() {
     const note = $("turn-estimate");
-    const isTurn = Boolean(mission.moves[editingMove].yaw);
+    const definition = mission.moves[editingMove];
+    if (definition.headingLock) {
+      note.hidden = false;
+      note.textContent = "Holds the compass heading the vehicle had when the run started (or after the last turn).";
+      return;
+    }
+    const isTurn = Boolean(definition.yaw);
     note.hidden = !isTurn;
     if (!isTurn) return;
     const duration = $("step-seconds").valueAsNumber;
     const power = $("step-power").valueAsNumber;
     const valid = $("step-seconds").validity.valid && $("step-power").validity.valid;
     if (isFullTurn(editingMove)) {
-      note.textContent = "Tracks heading to complete one 360° turn. The mission aborts if the time limit expires.";
+      note.textContent = "Tracks heading to complete a " + mission.moves[editingMove].turnDegrees + "° " +
+        turnDirection(editingMove) + " turn. The mission aborts if the time limit expires.";
       if (valid) {
         const preview = mission.trajectory([{move:editingMove,seconds:duration,power}]).duration;
         note.textContent += " Preview duration is about " + seconds(preview) + (preview > duration ? ", above the time limit." : ".");
@@ -354,7 +364,7 @@
       button.setAttribute("aria-pressed",String(key === editingMove));
       if (mission.moves[key].yaw) {
         const direction = turnDirection(key);
-        const description = isFullTurn(key) ? "360° " + direction : direction;
+        const description = isFullTurn(key) ? mission.moves[key].turnDegrees + "° " + direction : direction;
         button.setAttribute("aria-label",label(key) + ", " + description);
         button.innerHTML = icon(key) + "<span>" + label(key) + "<small>" +
           description[0].toUpperCase() + description.slice(1) + "</small></span>";
@@ -373,7 +383,9 @@
     $("step-power").disabled = editingMove === "hold";
     const fullTurn = isFullTurn(editingMove);
     $("seconds-label").textContent = fullTurn ? "Time limit" : "Duration";
-    const inputLabel = fullTurn ? "Max yaw input" : mission.moves[editingMove].yaw ? "Yaw input" : "Pilot input";
+    const definition = mission.moves[editingMove];
+    const inputLabel = fullTurn ? "Max yaw input" : definition.headingLock ? "Forward input"
+      : definition.yaw ? "Yaw input" : "Pilot input";
     $("input-label").textContent = inputLabel;
     $("power-slider").setAttribute("aria-label",inputLabel + " percentage");
     updateTurnEstimate();
@@ -430,6 +442,11 @@
     const preset = button.dataset.preset;
     if (preset === "tank") {name = "Tank maneuver";steps = mission.defaults();}
     else if (preset === "ascent") {name = "Vertical ascent";steps = [{move:"up",seconds:10,power:50}];}
+    else if (preset === "out-and-back") {name = "Out and back";steps = [
+      {move:"straight",seconds:10,power:30},
+      {move:"halfTurnRight",seconds:20,power:30},
+      {move:"straight",seconds:10,power:30}
+    ];}
     else {name = "Untitled mission";steps = [];}
     mode = "STABILIZE";resetCamera();$("presets-dialog").close();commit();
   };});

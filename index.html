@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#10272e">
   <title>DivePlan · AUV mission editor</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="style.css?v=hotspot-control">
-  <script defer src="mission.js?v=hotspot-control"></script>
+  <link rel="stylesheet" href="style.css?v=heading-lock">
+  <script defer src="mission.js?v=heading-lock"></script>
   <script defer src="scene.js"></script>
-  <script defer src="app.js?v=hotspot-control"></script>
+  <script defer src="app.js?v=heading-lock"></script>
 </head>
 <body>
   <header class="topbar">
@@ -123,7 +123,7 @@
       <div class="dialog-foot"><button type="button" class="button quiet" data-close="step-dialog">Cancel</button><button type="submit" id="apply-step" class="button primary">Add movement</button></div>
     </form>
   </dialog>
-  <dialog id="presets-dialog"><div class="dialog-head"><h2>Sequence presets</h2><button class="icon-button" data-close="presets-dialog" aria-label="Close"><i data-icon="x"></i></button></div><div class="dialog-body preset-body"><p class="dialog-intro">Choose a starting point to replace the current sequence.</p><button class="preset" data-preset="tank"><i data-icon="route"></i><span><strong>Tank maneuver</strong><small>Forward, down, backward, up · 10 s</small></span><i data-icon="chevronRight"></i></button><button class="preset" data-preset="ascent"><i data-icon="up"></i><span><strong>Vertical ascent</strong><small>Up · 10 s</small></span><i data-icon="chevronRight"></i></button><button class="preset" data-preset="blank"><i data-icon="plus"></i><span><strong>Empty sequence</strong><small>Start with a blank plan</small></span><i data-icon="chevronRight"></i></button></div></dialog>
+  <dialog id="presets-dialog"><div class="dialog-head"><h2>Sequence presets</h2><button class="icon-button" data-close="presets-dialog" aria-label="Close"><i data-icon="x"></i></button></div><div class="dialog-body preset-body"><p class="dialog-intro">Choose a starting point to replace the current sequence.</p><button class="preset" data-preset="tank"><i data-icon="route"></i><span><strong>Tank maneuver</strong><small>Forward, down, backward, up · 10 s</small></span><i data-icon="chevronRight"></i></button><button class="preset" data-preset="out-and-back"><i data-icon="route"></i><span><strong>Out and back</strong><small>Straight, half turn, straight · heading lock</small></span><i data-icon="chevronRight"></i></button><button class="preset" data-preset="ascent"><i data-icon="up"></i><span><strong>Vertical ascent</strong><small>Up · 10 s</small></span><i data-icon="chevronRight"></i></button><button class="preset" data-preset="blank"><i data-icon="plus"></i><span><strong>Empty sequence</strong><small>Start with a blank plan</small></span><i data-icon="chevronRight"></i></button></div></dialog>
   <dialog id="rename-dialog"><form id="rename-form"><div class="dialog-head"><h2>Rename mission</h2><button type="button" class="icon-button" data-close="rename-dialog" aria-label="Close"><i data-icon="x"></i></button></div><div class="dialog-body"><label class="field-label" for="mission-name">Mission name</label><input type="text" id="mission-name" maxlength="56" required></div><div class="dialog-foot"><button type="submit" class="button primary">Save name</button></div></form></dialog>
   <dialog id="export-dialog">
     <div class="dialog-head"><h2 id="export-title">Mission transfer</h2><button id="close-export" class="icon-button" data-close="export-dialog" aria-label="Close"><i data-icon="x"></i></button></div>
